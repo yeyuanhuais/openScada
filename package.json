@@ -1,6 +1,6 @@
 {
   "name": "openscada-launcher",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "OpenScada launcher",
   "main": "main.js",
   "scripts": {
@@ -20,9 +20,16 @@
     },
     "files": [
       "**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "node_modules/7zip-bin/win/${arch}/7za.exe",
+        "to": "bin/7za.exe"
+      }
     ]
   },
   "dependencies": {
+    "7zip-bin": "^5.2.0",
     "electron-store": "^11.0.2",
     "yauzl": "^3.2.1"
   }

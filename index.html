@@ -11,6 +11,7 @@
       <div class="brand"></div>
       <nav class="view-switch" aria-label="功能切换">
         <button type="button" class="tab is-active" data-tab="versions">版本浏览</button>
+        <button type="button" class="tab" data-tab="delete">版本删除</button>
         <button type="button" class="tab" data-tab="replace">文件替换</button>
         <button type="button" class="tab" data-tab="extract">组态解压</button>
       </nav>
@@ -50,12 +51,46 @@
                 <span class="filter-label">版本</span>
                 <div id="groupFilters" class="group-filters"></div>
               </div>
+              <div class="filter-row">
+                <span class="filter-label">排序</span>
+                <div id="sortOrderFilters" class="sort-order-filters">
+                  <label class="sort-order-filter">
+                    <input type="radio" name="sortOrderFilter" value="desc" checked />
+                    <span>倒序（新到旧）</span>
+                  </label>
+                  <label class="sort-order-filter">
+                    <input type="radio" name="sortOrderFilter" value="asc" />
+                    <span>正序（旧到新）</span>
+                  </label>
+                </div>
+              </div>
+              <div class="filter-row">
+                <span class="filter-label">备注</span>
+                <label class="sort-order-filter" for="remarkVisibleToggle">
+                  <input id="remarkVisibleToggle" type="checkbox" checked />
+                  <span>显示备注</span>
+                </label>
+              </div>
             </div>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="group-label">版本列表</div>
+          <div id="versionList" class="version-list"></div>
+        </section>
+      </section>
+
+      <section class="tab-panel" id="tabDelete">
+        <section class="panel">
+          <div class="group-label">版本删除</div>
+          <div class="delete-ops">
+            <div class="field-hint">当前待删列表继承“版本浏览”中的筛选条件。</div>
             <div class="version-toolbar version-toolbar-inside">
-              <button id="toggleDeleteMode" class="ghost">开启删除</button>
-              <button id="removeOldVersions" class="danger" disabled>同版本仅保留最新</button>
+              <button id="removeOldVersions" class="danger">同版本仅保留最新</button>
               <button id="deleteSelected" class="danger" disabled>删除已选</button>
-              <span id="deleteSelectionHint" class="toolbar-hint">开启删除后可多选版本。</span>
+              <button id="clearDeleteSelection" class="ghost">清空勾选</button>
+              <button id="clearDeleteLog" class="ghost">清空日志</button>
+              <span id="deleteSelectionHint" class="toolbar-hint">当前无可删除版本。</span>
             </div>
             <div class="progress-wrap progress-wrap-inline" id="deleteProgressWrap" style="display: none">
               <div class="progress-bar-track">
@@ -63,11 +98,16 @@
               </div>
               <span class="progress-label" id="deleteProgressLabel">0%</span>
             </div>
+            <span id="deleteStatus" class="status-text" aria-live="polite"></span>
           </div>
         </section>
         <section class="panel">
-          <div class="group-label">版本列表</div>
-          <div id="versionList" class="version-list"></div>
+          <div class="group-label">待删版本列表</div>
+          <div id="deleteVersionList" class="version-list"></div>
+        </section>
+        <section class="panel">
+          <div class="group-label">执行日志</div>
+          <pre id="deleteLog" class="log-panel">等待执行...</pre>
         </section>
       </section>
 
@@ -115,6 +155,15 @@
               <label for="zipFileSelect">选择文件</label>
               <select id="zipFileSelect" class="zip-file-select" disabled>
                 <option value="">-- 请先扫描文件夹 --</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <label for="extractMethodSelect">解压方式</label>
+              <select id="extractMethodSelect" class="zip-file-select">
+                <option value="default">默认（7za.exe → tar.exe → yauzl）</option>
+                <option value="7za">7za.exe</option>
+                <option value="tar">tar.exe</option>
+                <option value="yauzl">yauzl</option>
               </select>
             </div>
             <div class="field-row">

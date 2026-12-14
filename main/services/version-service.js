@@ -2,6 +2,7 @@ const fs = require("fs/promises");
 const path = require("path");
 
 const { EXECUTABLE_NAME, PREFIXES } = require("../config");
+const EXECUTABLE_CANDIDATES = [EXECUTABLE_NAME, "HaiwellGuard.exe"].map(name => name.toLowerCase());
 
 const extractVersionFromPath = targetPath => {
   const segments = targetPath.split(path.sep);
@@ -74,7 +75,7 @@ const findExecutableInDir = async rootDir => {
     for (const entry of entries) {
       const entryPath = path.join(current, entry.name);
       if (entry.isFile()) {
-        if (entry.name.toLowerCase() === EXECUTABLE_NAME) return entryPath;
+        if (EXECUTABLE_CANDIDATES.includes(entry.name.toLowerCase())) return entryPath;
       } else if (entry.isDirectory()) {
         stack.push(entryPath);
       }

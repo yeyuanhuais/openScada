@@ -35,10 +35,15 @@ const registerIpcHandlers = ({ getStore }) => {
       sourceFolder: store.get("sourceFolder"),
       version: store.get("version"),
       extractFolder: store.get("extractFolder"),
+      extractMethod: store.get("extractMethod") || "default",
       versionSearchKeyword: store.get("versionSearchKeyword"),
       versionSelectedPrefix: store.get("versionSelectedPrefix"),
       versionSelectedGroup: store.get("versionSelectedGroup"),
+      versionShowHaiwellGuard: store.get("versionShowHaiwellGuard"),
+      versionSortOrder: store.get("versionSortOrder") || "desc",
       versionFiltersCollapsed: store.get("versionFiltersCollapsed"),
+      versionRemarkVisible: store.get("versionRemarkVisible"),
+      versionRemarks: store.get("versionRemarks") || {},
     };
   });
 

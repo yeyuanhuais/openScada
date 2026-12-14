@@ -13,7 +13,11 @@ const initializeStore = async () => {
       versionSearchKeyword: "",
       versionSelectedPrefix: "",
       versionSelectedGroup: "",
+      versionShowHaiwellGuard: false,
+      versionSortOrder: "desc",
       versionFiltersCollapsed: false,
+      versionRemarkVisible: true,
+      versionRemarks: {},
     },
   });
 

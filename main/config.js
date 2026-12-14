@@ -1,5 +1,5 @@
 const EXECUTABLE_NAME = "scada.develop.exe";
-const PREFIXES = ["Scada", "Neutral", "JSCC", "Debug"];
+const PREFIXES = ["Scada", "HaiwellGuard", "Neutral", "JSCC", "Debug"];
 const DEFAULT_SOURCE_FOLDER = "\\\\192.168.11.3\\xxx\\xxx\\xxx\\3-固件打包\\v3.38\\feature\\HMIS-10657-趋势图改原生\\3.38.10657.22";
 const DEFAULT_VERSION = "3.39.10657.1";
 const REPLACE_FOLDERS = ["cboxs\\New", "cboxs\\Old", "hmis\\New", "hmis\\Old", "iot\\New", "iot\\Old", "ipc\\New", "ipc\\Old"];

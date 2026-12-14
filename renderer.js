@@ -2,8 +2,10 @@
 const rootPathEl = document.getElementById("rootPath");
 const groupFiltersEl = document.getElementById("groupFilters");
 const prefixFiltersEl = document.getElementById("prefixFilters");
+const sortOrderFiltersEl = document.getElementById("sortOrderFilters");
 const versionListEl = document.getElementById("versionList");
 const searchInputEl = document.getElementById("searchInput");
+const remarkVisibleToggleEl = document.getElementById("remarkVisibleToggle");
 const versionStatusEl = document.getElementById("versionStatus");
 const filtersPanelEl = document.getElementById("filtersPanel");
 const filtersPreviewEl = document.getElementById("filtersPreview");
@@ -17,10 +19,14 @@ const deleteConfirmModalEl = document.getElementById("deleteConfirmModal");
 const deleteModalMessageEl = document.getElementById("deleteModalMessage");
 const deleteModalCancelButton = document.getElementById("deleteModalCancel");
 const deleteModalConfirmButton = document.getElementById("deleteModalConfirm");
-const toggleDeleteModeButton = document.getElementById("toggleDeleteMode");
 const removeOldVersionsButton = document.getElementById("removeOldVersions");
 const deleteSelectedButton = document.getElementById("deleteSelected");
+const clearDeleteSelectionButton = document.getElementById("clearDeleteSelection");
+const clearDeleteLogButton = document.getElementById("clearDeleteLog");
 const deleteSelectionHintEl = document.getElementById("deleteSelectionHint");
+const deleteStatusEl = document.getElementById("deleteStatus");
+const deleteVersionListEl = document.getElementById("deleteVersionList");
+const deleteLogEl = document.getElementById("deleteLog");
 const deleteProgressWrap = document.getElementById("deleteProgressWrap");
 const deleteProgressFill = document.getElementById("deleteProgressFill");
 const deleteProgressLabel = document.getElementById("deleteProgressLabel");
@@ -45,6 +51,7 @@ const extractLogEl = document.getElementById("extractLog");
 const extractProgressWrap = document.getElementById("extractProgressWrap");
 const extractProgressFill = document.getElementById("extractProgressFill");
 const extractProgressLabel = document.getElementById("extractProgressLabel");
+const extractMethodSelectEl = document.getElementById("extractMethodSelect");
 
 // ─── 状态 ─────────────────────────────────────────────────────────────────────
 let currentRoot = null;
@@ -56,9 +63,11 @@ let selectedTargetPrefix = null;
 let selectedTargetExePath = null;
 let selectedZipPath = null;
 let deleteModalResolver = null;
-let isDeleteMode = false;
 let deleteSelection = new Set();
+let versionSortOrder = "desc";
 let areFiltersCollapsed = false;
+let versionRemarks = {};
+let isRemarkVisible = true;
 
 const DEFAULT_SOURCE_FOLDER = "\\\\192.168.11.3\\xxx\\xxx\\xxx\\3-固件打包\\v3.38\\feature\\HMIS-10657-趋势图改原生\\3.38.10657.22";
 const DEFAULT_VERSION = "3.39.10657.1";
@@ -75,10 +84,13 @@ const saveVersionFilters = () => {
   scheduleSave("versionSearchKeyword", searchKeyword);
   scheduleSave("versionSelectedPrefix", selectedPrefix || "");
   scheduleSave("versionSelectedGroup", selectedGroup || "");
+  scheduleSave("versionSortOrder", versionSortOrder);
   scheduleSave("versionFiltersCollapsed", areFiltersCollapsed);
+  scheduleSave("versionRemarkVisible", isRemarkVisible);
 };
 
-const PREFIX_ORDER = ["Scada", "Neutral", "JSCC", "其他"];
+const HAIWELL_GUARD_PREFIX = "HaiwellGuard";
+const PREFIX_ORDER = ["Scada", HAIWELL_GUARD_PREFIX, "Neutral", "JSCC", "其他"];
 const compareVersionStrings = (left, right) => {
   const leftParts = String(left || "")
     .split(".")
@@ -102,6 +114,63 @@ const prefixClassName = prefix => {
   return normalized.replace(/[^a-z0-9-]/g, "") || "other";
 };
 
+const compareBySortOrder = (leftValue, rightValue) => {
+  const result = compareVersionStrings(leftValue, rightValue) || String(leftValue || "").localeCompare(String(rightValue || ""), "zh-CN");
+  return versionSortOrder === "asc" ? result : -result;
+};
+
+const normalizeRemark = remark => String(remark || "").trim();
+
+const extractRemarkFromPath = sourcePath => {
+  if (!sourcePath) return "";
+
+  const normalizedPath = String(sourcePath).replace(/\//g, "\\");
+  const hmisMatch = normalizedPath.match(/(?:^|\\)(HMIS-\d+(?:[_-][^\\/:*?"<>|]+)+)(?=\\|$)/i);
+  if (hmisMatch && hmisMatch[1]) return hmisMatch[1];
+
+  const folderName = normalizedPath.split(/[/\\]/).filter(Boolean).pop() || "";
+  if (/^HMIS[-_]/i.test(folderName)) return folderName;
+
+  return "";
+};
+
+const saveVersionRemark = (folderPath, remark, options = {}) => {
+  if (!folderPath) return false;
+
+  const { override = true } = options;
+  const trimmedRemark = normalizeRemark(remark);
+  const currentRemark = normalizeRemark(versionRemarks[folderPath]);
+
+  if (!override && currentRemark) return false;
+  if (currentRemark === trimmedRemark) return false;
+
+  const nextRemarks = { ...versionRemarks };
+  if (trimmedRemark) {
+    nextRemarks[folderPath] = trimmedRemark;
+  } else {
+    delete nextRemarks[folderPath];
+  }
+
+  versionRemarks = nextRemarks;
+  electronAPI.storeSet("versionRemarks", versionRemarks);
+  return true;
+};
+
+const getVersionRemark = folderPath => normalizeRemark(versionRemarks[folderPath]);
+
+const getVisibleGroupedData = () =>
+  groupedData
+    .map(group => ({
+      ...group,
+      items: group.items.filter(item => {
+        const prefix = item.prefix || "其他";
+        if (selectedPrefix === HAIWELL_GUARD_PREFIX) return prefix === HAIWELL_GUARD_PREFIX;
+        return prefix !== HAIWELL_GUARD_PREFIX;
+      }).sort((left, right) => compareBySortOrder(left.version || left.label, right.version || right.label)),
+    }))
+    .filter(group => group.items.length > 0)
+    .sort((left, right) => compareBySortOrder(left.group, right.group));
+
 const updateFiltersPreview = () => {
   const previewParts = [];
 
@@ -114,6 +183,8 @@ const updateFiltersPreview = () => {
   if (searchKeyword.trim()) {
     previewParts.push(`关键词: ${searchKeyword.trim()}`);
   }
+  previewParts.push(`备注: ${isRemarkVisible ? "显示" : "隐藏"}`);
+  previewParts.push(`排序: ${versionSortOrder === "asc" ? "正序" : "倒序"}`);
 
   filtersPreviewEl.textContent = previewParts.length > 0 ? previewParts.join(" / ") : "当前未设置筛选";
   filtersPreviewEl.classList.toggle("is-visible", areFiltersCollapsed);
@@ -133,26 +204,104 @@ const setDeleteProgress = (current, total) => {
 };
 
 const updateDeleteControls = () => {
+  const visibleItems = getFilteredItems();
+  const visiblePathSet = new Set(visibleItems.map(item => item.folderPath));
+  deleteSelection.forEach(folderPath => {
+    if (!visiblePathSet.has(folderPath)) deleteSelection.delete(folderPath);
+  });
+
   const selectedCount = deleteSelection.size;
-  toggleDeleteModeButton.textContent = isDeleteMode ? "关闭删除" : "开启删除";
-  deleteSelectionHintEl.textContent = isDeleteMode
-    ? `已进入删除模式，当前选中 ${selectedCount} 项。`
-    : "开启删除后可多选版本。";
-  removeOldVersionsButton.disabled = !isDeleteMode;
-  deleteSelectedButton.disabled = !isDeleteMode || selectedCount === 0;
+  const totalCount = visibleItems.length;
+  deleteSelectionHintEl.textContent = totalCount > 0
+    ? `当前可操作 ${totalCount} 项，已勾选 ${selectedCount} 项。`
+    : "当前无可删除版本。";
+  removeOldVersionsButton.disabled = totalCount === 0;
+  deleteSelectedButton.disabled = selectedCount === 0;
+  if (clearDeleteSelectionButton) {
+    clearDeleteSelectionButton.disabled = selectedCount === 0;
+  }
 };
 
-const exitDeleteMode = () => {
-  isDeleteMode = false;
-  deleteSelection = new Set();
-  deleteProgressWrap.style.display = "none";
-  setDeleteProgress(0, 0);
+const getNowTimeLabel = () => {
+  const now = new Date();
+  const hours = String(now.getHours()).padStart(2, "0");
+  const minutes = String(now.getMinutes()).padStart(2, "0");
+  const seconds = String(now.getSeconds()).padStart(2, "0");
+  return `${hours}:${minutes}:${seconds}`;
+};
+
+const appendDeleteLog = text => {
+  appendLog(deleteLogEl, `[${getNowTimeLabel()}] ${text}`);
+};
+
+const setDeleteStatus = (text, isError = false) => {
+  deleteStatusEl.textContent = text;
+  deleteStatusEl.classList.toggle("error", Boolean(isError));
+};
+
+const renderDeleteVersions = () => {
+  deleteVersionListEl.innerHTML = "";
+  const items = getFilteredItems();
+
+  if (items.length === 0) {
+    deleteVersionListEl.innerHTML = '<div class="empty">暂无匹配结果</div>';
+    updateDeleteControls();
+    return;
+  }
+
+  items.forEach(item => {
+    const card = document.createElement("div");
+    card.className = "version-item delete-mode";
+    if (deleteSelection.has(item.folderPath)) card.classList.add("is-selected");
+
+    const checkboxLabel = document.createElement("label");
+    checkboxLabel.className = "version-select";
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = deleteSelection.has(item.folderPath);
+    checkbox.addEventListener("change", () => toggleDeleteSelection(item.folderPath));
+
+    const checkboxText = document.createElement("span");
+    checkboxText.textContent = "删除";
+
+    checkboxLabel.appendChild(checkbox);
+    checkboxLabel.appendChild(checkboxText);
+    card.appendChild(checkboxLabel);
+
+    const prefixLabel = item.prefix || "其他";
+    const prefix = document.createElement("span");
+    prefix.className = `prefix-tag prefix-${prefixClassName(prefixLabel)}`;
+    prefix.textContent = prefixLabel;
+
+    const info = document.createElement("div");
+    info.className = "info";
+    info.textContent = item.label;
+
+    const groupTag = document.createElement("span");
+    groupTag.className = "group-tag";
+    groupTag.textContent = item.group;
+
+    const tags = document.createElement("div");
+    tags.className = "tags";
+    tags.appendChild(prefix);
+    tags.appendChild(groupTag);
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.appendChild(tags);
+    meta.appendChild(info);
+
+    card.appendChild(meta);
+    deleteVersionListEl.appendChild(card);
+  });
+
   updateDeleteControls();
 };
 
 const getFilteredItems = () => {
   const keyword = searchKeyword.trim().toLowerCase();
-  let items = groupedData.flatMap(group => group.items);
+  let items = getVisibleGroupedData().flatMap(group => group.items);
 
   if (selectedPrefix !== null) {
     items = items.filter(item => (item.prefix || "其他") === selectedPrefix);
@@ -162,7 +311,8 @@ const getFilteredItems = () => {
   }
   if (keyword) {
     items = items.filter(item => {
-      const haystack = `${item.label} ${item.version || ""} ${item.group} ${item.prefix || ""}`.toLowerCase();
+      const remark = getVersionRemark(item.folderPath);
+      const haystack = `${item.label} ${item.version || ""} ${item.group} ${item.prefix || ""} ${remark}`.toLowerCase();
       return haystack.includes(keyword);
     });
   }
@@ -180,7 +330,7 @@ const toggleDeleteSelection = folderPath => {
   }
 
   updateDeleteControls();
-  renderVersions();
+  renderDeleteVersions();
 };
 
 const collectOldVersionCandidates = items => {
@@ -188,9 +338,11 @@ const collectOldVersionCandidates = items => {
 
   items.forEach(item => {
     const versionParts = String(item.version || "").split(".");
-    if (versionParts.length < 4) return;
+    if (versionParts.length < 3) return;
+    const thirdPart = Number(versionParts[2]);
+    if (!Number.isFinite(thirdPart) || thirdPart <= 1000) return;
 
-    const familyKey = `${item.prefix || "其他"}:${versionParts.slice(0, 3).join(".")}`;
+    const familyKey = `${item.prefix || "其他"}:${versionParts[0]}.${versionParts[2]}`;
     if (!versionBuckets.has(familyKey)) {
       versionBuckets.set(familyKey, []);
     }
@@ -210,24 +362,27 @@ const collectOldVersionCandidates = items => {
 
 const runDeleteBatch = async ({ items, actionLabel }) => {
   if (items.length === 0) {
-    versionStatusEl.textContent = `${actionLabel}没有可删除的版本。`;
-    versionStatusEl.classList.remove("error");
+    setDeleteStatus(`${actionLabel}没有可删除的版本。`);
+    appendDeleteLog(`${actionLabel}结束：没有可删除的版本。`);
     return;
   }
 
   const versionList = items.map(item => `- ${item.label || item.version || item.folderPath}`).join("\n");
+  appendDeleteLog(`${actionLabel}开始，目标 ${items.length} 项。`);
   const confirmed = await openDeleteConfirmModal(
     `将永久删除 ${actionLabel}${items.length} 个版本目录，此操作不可恢复。\n${versionList}`
   );
-  if (!confirmed) return;
+  if (!confirmed) {
+    appendDeleteLog(`${actionLabel}已取消。`);
+    return;
+  }
 
   deleteProgressWrap.style.display = "flex";
   setDeleteProgress(0, items.length);
-  versionStatusEl.textContent = `${actionLabel}中...`;
-  versionStatusEl.classList.remove("error");
-  toggleDeleteModeButton.disabled = true;
+  setDeleteStatus(`${actionLabel}中...`);
   removeOldVersionsButton.disabled = true;
   deleteSelectedButton.disabled = true;
+  if (clearDeleteSelectionButton) clearDeleteSelectionButton.disabled = true;
 
   let successCount = 0;
   const failedItems = [];
@@ -238,26 +393,28 @@ const runDeleteBatch = async ({ items, actionLabel }) => {
       const result = await electronAPI.deleteVersionFolder(item.folderPath);
       if (result.success) {
         successCount += 1;
+        appendDeleteLog(`删除成功: ${item.label || item.folderPath} (${result.message || "完成"})`);
       } else {
         failedItems.push(`${item.label || item.folderPath}: ${result.message}`);
+        appendDeleteLog(`删除失败: ${item.label || item.folderPath} (${result.message})`);
       }
     } catch (error) {
       failedItems.push(`${item.label || item.folderPath}: ${error.message}`);
+      appendDeleteLog(`删除异常: ${item.label || item.folderPath} (${error.message})`);
     }
     setDeleteProgress(index + 1, items.length);
   }
 
   if (failedItems.length > 0) {
-    versionStatusEl.textContent = `${actionLabel}完成，成功 ${successCount} 项，失败 ${failedItems.length} 项。`;
-    versionStatusEl.classList.add("error");
+    setDeleteStatus(`${actionLabel}完成，成功 ${successCount} 项，失败 ${failedItems.length} 项。`, true);
+    appendDeleteLog(`${actionLabel}完成：成功 ${successCount} 项，失败 ${failedItems.length} 项。`);
   } else {
-    versionStatusEl.textContent = `${actionLabel}完成，共删除 ${successCount} 项。`;
-    versionStatusEl.classList.remove("error");
+    setDeleteStatus(`${actionLabel}完成，共删除 ${successCount} 项。`);
+    appendDeleteLog(`${actionLabel}完成：共删除 ${successCount} 项。`);
   }
 
   deleteSelection = new Set();
   await refreshData();
-  toggleDeleteModeButton.disabled = false;
   updateDeleteControls();
 };
 
@@ -296,11 +453,12 @@ document.addEventListener("keydown", event => {
 
 const renderGroups = () => {
   groupFiltersEl.innerHTML = "";
-  if (groupedData.length === 0) {
+  const visibleGroups = getVisibleGroupedData();
+  if (visibleGroups.length === 0) {
     groupFiltersEl.innerHTML = '<div class="empty">暂无可用版本</div>';
     return;
   }
-  groupedData.forEach(group => {
+  visibleGroups.forEach(group => {
     const wrapper = document.createElement("label");
     wrapper.className = "group-filter";
 
@@ -312,6 +470,7 @@ const renderGroups = () => {
       selectedGroup = group.group;
       saveVersionFilters();
       renderVersions();
+      renderDeleteVersions();
     });
 
     const text = document.createElement("span");
@@ -325,6 +484,7 @@ const renderGroups = () => {
 
 const renderPrefixes = () => {
   prefixFiltersEl.innerHTML = "";
+
   const prefixes = new Set();
   groupedData.forEach(group => {
     group.items.forEach(item => prefixes.add(item.prefix || "其他"));
@@ -340,7 +500,10 @@ const renderPrefixes = () => {
   });
 
   if (sortedPrefixes.length === 0) {
-    prefixFiltersEl.innerHTML = '<div class="empty">暂无前缀</div>';
+    const emptyEl = document.createElement("div");
+    emptyEl.className = "empty";
+    emptyEl.textContent = "暂无前缀";
+    prefixFiltersEl.appendChild(emptyEl);
     return;
   }
 
@@ -359,6 +522,7 @@ const renderPrefixes = () => {
       saveVersionFilters();
       renderGroups();
       renderVersions();
+      renderDeleteVersions();
     });
 
     const text = document.createElement("span");
@@ -374,14 +538,6 @@ const renderVersions = () => {
   versionListEl.innerHTML = "";
   const items = getFilteredItems();
 
-  deleteSelection.forEach(folderPath => {
-    const exists = items.some(item => item.folderPath === folderPath);
-    if (!exists) {
-      deleteSelection.delete(folderPath);
-    }
-  });
-  updateDeleteControls();
-
   if (items.length === 0) {
     versionListEl.innerHTML = '<div class="empty">暂无匹配结果</div>';
     return;
@@ -390,25 +546,6 @@ const renderVersions = () => {
   items.forEach(item => {
     const card = document.createElement("div");
     card.className = "version-item";
-    if (isDeleteMode) card.classList.add("delete-mode");
-    if (deleteSelection.has(item.folderPath)) card.classList.add("is-selected");
-
-    if (isDeleteMode) {
-      const checkboxLabel = document.createElement("label");
-      checkboxLabel.className = "version-select";
-
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = deleteSelection.has(item.folderPath);
-      checkbox.addEventListener("change", () => toggleDeleteSelection(item.folderPath));
-
-      const checkboxText = document.createElement("span");
-      checkboxText.textContent = "删除";
-
-      checkboxLabel.appendChild(checkbox);
-      checkboxLabel.appendChild(checkboxText);
-      card.appendChild(checkboxLabel);
-    }
 
     const prefixLabel = item.prefix || "其他";
     const prefix = document.createElement("span");
@@ -433,11 +570,114 @@ const renderVersions = () => {
     meta.appendChild(tags);
     meta.appendChild(info);
 
+    const remarkField = document.createElement("div");
+    remarkField.className = "remark-field";
+
+    const remarkLabel = document.createElement("span");
+    remarkLabel.className = "remark-label";
+    remarkLabel.textContent = "备注";
+
+    const remarkText = document.createElement("span");
+    remarkText.className = "remark-text";
+
+    const syncRemarkText = value => {
+      const trimmed = normalizeRemark(value);
+      remarkText.textContent = trimmed || "无";
+      remarkText.classList.toggle("is-empty", !trimmed);
+    };
+
+    const remarkInput = document.createElement("textarea");
+    remarkInput.className = "remark-input";
+    remarkInput.placeholder = "输入备注";
+    remarkInput.rows = 1;
+    remarkInput.value = getVersionRemark(item.folderPath);
+    remarkInput.style.display = "none";
+
+    syncRemarkText(remarkInput.value);
+
+    const remarkEditButton = document.createElement("button");
+    remarkEditButton.className = "ghost small";
+    remarkEditButton.type = "button";
+    remarkEditButton.textContent = "编辑";
+
+    const remarkSaveButton = document.createElement("button");
+    remarkSaveButton.className = "ghost small";
+    remarkSaveButton.type = "button";
+    remarkSaveButton.textContent = "保存";
+
+    const remarkCancelButton = document.createElement("button");
+    remarkCancelButton.className = "ghost small";
+    remarkCancelButton.type = "button";
+    remarkCancelButton.textContent = "取消";
+
+    const remarkEditActions = document.createElement("div");
+    remarkEditActions.className = "remark-edit-actions";
+    remarkEditActions.style.display = "none";
+    remarkEditActions.appendChild(remarkSaveButton);
+    remarkEditActions.appendChild(remarkCancelButton);
+
+    const setRemarkEditMode = isEditing => {
+      remarkText.style.display = isEditing ? "none" : "inline";
+      remarkInput.style.display = isEditing ? "block" : "none";
+      remarkEditButton.style.display = isEditing ? "none" : "inline-block";
+      remarkEditActions.style.display = isEditing ? "flex" : "none";
+    };
+
+    const commitRemark = () => {
+      const changed = saveVersionRemark(item.folderPath, remarkInput.value);
+      syncRemarkText(remarkInput.value);
+      setRemarkEditMode(false);
+      if (changed) {
+        versionStatusEl.textContent = `备注已保存：${item.label}`;
+      }
+    };
+
+    const cancelRemarkEdit = () => {
+      remarkInput.value = getVersionRemark(item.folderPath);
+      syncRemarkText(remarkInput.value);
+      setRemarkEditMode(false);
+    };
+
+    remarkInput.addEventListener("keydown", event => {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        commitRemark();
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        cancelRemarkEdit();
+      }
+    });
+    remarkEditButton.addEventListener("click", () => {
+      setRemarkEditMode(true);
+      remarkInput.focus();
+      remarkInput.select();
+    });
+    remarkSaveButton.addEventListener("click", commitRemark);
+    remarkCancelButton.addEventListener("click", cancelRemarkEdit);
+
+    remarkField.appendChild(remarkLabel);
+    remarkField.appendChild(remarkText);
+    remarkField.appendChild(remarkInput);
+    remarkField.appendChild(remarkEditButton);
+    remarkField.appendChild(remarkEditActions);
+    remarkField.style.display = isRemarkVisible ? "flex" : "none";
+    meta.appendChild(remarkField);
+
     const openButton = document.createElement("button");
     openButton.className = "primary";
     openButton.textContent = "打开";
     openButton.addEventListener("click", async () => {
-      await electronAPI.launchExe(item.exePath);
+      openButton.disabled = true;
+      openButton.textContent = "正在打开...";
+      const result = await electronAPI.launchExe(item.exePath);
+      const success = typeof result === "object" ? result.success : result;
+      openButton.disabled = false;
+      openButton.textContent = success ? "已打开" : "打开失败";
+      openButton.title = typeof result === "object" ? result.message : "";
+      window.setTimeout(() => {
+        openButton.textContent = "打开";
+      }, 2500);
     });
 
     const selectButton = document.createElement("button");
@@ -492,12 +732,27 @@ const refreshData = async () => {
 
   groupedData = await electronAPI.scanRoot(currentRoot);
 
+  const validFolderPaths = new Set(groupedData.flatMap(group => group.items.map(item => item.folderPath)).filter(Boolean));
+  const staleRemarkKeys = Object.keys(versionRemarks).filter(folderPath => !validFolderPaths.has(folderPath));
+  if (staleRemarkKeys.length > 0) {
+    const nextRemarks = { ...versionRemarks };
+    staleRemarkKeys.forEach(folderPath => delete nextRemarks[folderPath]);
+    versionRemarks = nextRemarks;
+    electronAPI.storeSet("versionRemarks", versionRemarks);
+  }
+
   const availablePrefixes = new Set();
   const availableGroups = new Set();
-  groupedData.forEach(group => {
+  getVisibleGroupedData().forEach(group => {
     availableGroups.add(group.group);
     group.items.forEach(item => availablePrefixes.add(item.prefix || "其他"));
   });
+  const hasHaiwellGuard = groupedData.some(group =>
+    group.items.some(item => (item.prefix || "其他") === HAIWELL_GUARD_PREFIX)
+  );
+  if (hasHaiwellGuard) {
+    availablePrefixes.add(HAIWELL_GUARD_PREFIX);
+  }
 
   let filtersChanged = false;
   if (selectedPrefix !== null && !availablePrefixes.has(selectedPrefix)) {
@@ -517,6 +772,7 @@ const refreshData = async () => {
   renderGroups();
   renderPrefixes();
   renderVersions();
+  renderDeleteVersions();
   updateExtractDestHint();
 };
 
@@ -539,12 +795,15 @@ clearFiltersButton.addEventListener("click", () => {
   selectedPrefix = null;
   selectedGroup = null;
   searchKeyword = "";
+  isRemarkVisible = true;
   searchInputEl.value = "";
+  if (remarkVisibleToggleEl) remarkVisibleToggleEl.checked = true;
   saveVersionFilters();
   updateFiltersPreview();
   renderPrefixes();
   renderGroups();
   renderVersions();
+  renderDeleteVersions();
 });
 
 refreshButton.addEventListener("click", async () => {
@@ -555,19 +814,6 @@ toggleFiltersButton.addEventListener("click", () => {
   areFiltersCollapsed = !areFiltersCollapsed;
   scheduleSave("versionFiltersCollapsed", areFiltersCollapsed);
   updateFiltersCollapseState();
-});
-
-toggleDeleteModeButton.addEventListener("click", () => {
-  if (isDeleteMode) {
-    exitDeleteMode();
-  } else {
-    isDeleteMode = true;
-    deleteSelection = new Set();
-    versionStatusEl.textContent = "已开启删除模式。";
-    versionStatusEl.classList.remove("error");
-    updateDeleteControls();
-  }
-  renderVersions();
 });
 
 removeOldVersionsButton.addEventListener("click", async () => {
@@ -586,12 +832,52 @@ deleteSelectedButton.addEventListener("click", async () => {
   });
 });
 
+if (clearDeleteSelectionButton) {
+  clearDeleteSelectionButton.addEventListener("click", () => {
+    deleteSelection = new Set();
+    setDeleteStatus("已清空勾选项。", false);
+    appendDeleteLog("手动清空勾选项。");
+    renderDeleteVersions();
+  });
+}
+
+if (clearDeleteLogButton) {
+  clearDeleteLogButton.addEventListener("click", () => {
+    deleteLogEl.textContent = "等待执行...";
+  });
+}
+
 searchInputEl.addEventListener("input", event => {
   searchKeyword = event.target.value || "";
   saveVersionFilters();
   updateFiltersPreview();
   renderVersions();
+  renderDeleteVersions();
 });
+
+sortOrderFiltersEl.addEventListener("change", event => {
+  if (!event.target || event.target.name !== "sortOrderFilter") return;
+
+  const nextOrder = event.target.value === "asc" ? "asc" : "desc";
+  if (versionSortOrder === nextOrder) return;
+
+  versionSortOrder = nextOrder;
+  saveVersionFilters();
+  updateFiltersPreview();
+  renderGroups();
+  renderPrefixes();
+  renderVersions();
+  renderDeleteVersions();
+});
+
+if (remarkVisibleToggleEl) {
+  remarkVisibleToggleEl.addEventListener("change", event => {
+    isRemarkVisible = Boolean(event.target.checked);
+    saveVersionFilters();
+    updateFiltersPreview();
+    renderVersions();
+  });
+}
 
 const setActiveTab = targetTab => {
   tabs.forEach(tab => {
@@ -606,7 +892,7 @@ tabs.forEach(tab => {
   tab.addEventListener("click", () => {
     setActiveTab(tab.dataset.tab);
     if (tab.dataset.tab === "extract") updateExtractDestHint();
-    if (tab.dataset.tab === "versions") refreshData();
+    if (tab.dataset.tab === "versions" || tab.dataset.tab === "delete") refreshData();
   });
 });
 
@@ -617,7 +903,15 @@ versionInput.value = DEFAULT_VERSION;
 
 // 输入变化时持久化保存（防抖）
 sourceFolderInput.addEventListener("input", () => scheduleSave("sourceFolder", sourceFolderInput.value));
-versionInput.addEventListener("input", () => scheduleSave("version", versionInput.value));
+versionInput.addEventListener("input", () => {
+  // 手动输入版本号后，不再沿用列表“替换”按钮记录的目标程序/前缀。
+  // 否则 exePath 会优先解析目标目录，手动修改版本号看似生效但实际不会切换目录。
+  selectedTargetPrefix = null;
+  selectedTargetExePath = null;
+  replaceStatusEl.textContent = "";
+  replaceStatusEl.classList.remove("error");
+  scheduleSave("version", versionInput.value);
+});
 
 sourceBrowseButton.addEventListener("click", async () => {
   const selected = await electronAPI.selectFolder(sourceFolderInput.value.trim());
@@ -785,10 +1079,18 @@ runExtractButton.addEventListener("click", async () => {
     const result = await electronAPI.extractZip({
       zipPath: selectedZipPath,
       targetRoot: currentRoot,
+      extractMethod: extractMethodSelectEl.value,
     });
     extractStatusEl.textContent = result.message || (result.success ? "解压完成" : "解压失败");
     extractStatusEl.classList.toggle("error", !result.success);
     if (result.success) {
+      const autoRemark = extractRemarkFromPath(extractFolderInput.value) || extractRemarkFromPath(selectedZipPath);
+      if (autoRemark && result.destPath) {
+        const applied = saveVersionRemark(result.destPath, autoRemark, { override: false });
+        if (applied) {
+          appendLog(extractLogEl, `已自动写入备注: ${autoRemark}`);
+        }
+      }
       await refreshData();
       setExtractProgress(1, 1);
     }
@@ -822,8 +1124,17 @@ runExtractButton.addEventListener("click", async () => {
   searchKeyword = stored.versionSearchKeyword || "";
   selectedPrefix = stored.versionSelectedPrefix || null;
   selectedGroup = stored.versionSelectedGroup || null;
+  versionSortOrder = stored.versionSortOrder === "asc" ? "asc" : "desc";
   areFiltersCollapsed = Boolean(stored.versionFiltersCollapsed);
+  versionRemarks = stored.versionRemarks && typeof stored.versionRemarks === "object" ? stored.versionRemarks : {};
+  isRemarkVisible = stored.versionRemarkVisible !== false;
   searchInputEl.value = searchKeyword;
+  if (remarkVisibleToggleEl) {
+    remarkVisibleToggleEl.checked = isRemarkVisible;
+  }
+  sortOrderFiltersEl.querySelectorAll('input[name="sortOrderFilter"]').forEach(radio => {
+    radio.checked = radio.value === versionSortOrder;
+  });
 
   // 组态解压
   if (stored.extractFolder) {
@@ -834,6 +1145,10 @@ runExtractButton.addEventListener("click", async () => {
   if (stored.rootPath) {
     currentRoot = stored.rootPath;
     rootPathEl.textContent = stored.rootPath;
+  }
+
+  if (extractMethodSelectEl) {
+    extractMethodSelectEl.value = stored.extractMethod || "default";
   }
 
   updateFiltersPreview();
@@ -847,3 +1162,7 @@ runExtractButton.addEventListener("click", async () => {
     await scanAndRenderZips();
   }
 })();
+
+extractMethodSelectEl.addEventListener("change", () => {
+  electronAPI.storeSet("extractMethod", extractMethodSelectEl.value);
+});
